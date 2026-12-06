@@ -9,19 +9,32 @@ use Wsmallnews\Support\Models\SupportModel;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 use Wsmallnews\Wallet\Support\Utils;
 
+/** One balance: a single owner holding a single wallet type inside a single tenant. */
 class Wallet extends SupportModel
 {
     protected $table = 'sn_wallets';
-
-    protected $guarded = [];
 
     protected $casts = [
         'balance' => 'integer',
         'frozen' => 'integer',
     ];
 
+    protected static function booted(): void
+    {
+        // Uniqueness goes through a derived key: team_id is nullable, and NULLs never collide in a unique index.
+        static::saving(function (self $wallet): void {
+            $wallet->dedupe_key = static::dedupeKeyFor($wallet->team_id, $wallet->owner_type, $wallet->owner_id, $wallet->wallet_type_id);
+        });
+    }
+
+    /** Identity of a wallet: tenant + owner + wallet type, with the tenant-less wallet keyed as 0. */
+    public static function dedupeKeyFor(mixed $teamId, mixed $ownerType, mixed $ownerId, mixed $walletTypeId): string
+    {
+        return hash('sha256', implode('|', [$teamId ?? 0, $ownerType ?? '', $ownerId ?? 0, $walletTypeId ?? 0]));
+    }
+
     /**
-     * 钱包所有者（User 跨租户共享 / Member 租户内）
+     * Wallet owner (Member, User, StoreMember, ...): whatever identity the caller resolved.
      */
     public function owner(): MorphTo
     {
@@ -29,7 +42,7 @@ class Wallet extends SupportModel
     }
 
     /**
-     * 钱包类型
+     * Wallet type.
      */
     public function walletType(): BelongsTo
     {
@@ -37,7 +50,7 @@ class Wallet extends SupportModel
     }
 
     /**
-     * 流水（不可变账本）
+     * Immutable ledger of this wallet.
      */
     public function transactions(): HasMany
     {
@@ -45,7 +58,7 @@ class Wallet extends SupportModel
     }
 
     /**
-     * 租户（NULL = 全局钱包，如跨租户共享的用户钱包）
+     * Tenant (NULL = platform, no tenant).
      */
     public function team(): BelongsTo
     {
@@ -53,7 +66,7 @@ class Wallet extends SupportModel
     }
 
     /**
-     * 可用余额展示
+     * Available balance display.
      */
     public function formatBalance(): string
     {
@@ -61,7 +74,7 @@ class Wallet extends SupportModel
     }
 
     /**
-     * 冻结金额展示
+     * Frozen amount display.
      */
     public function formatFrozen(): string
     {

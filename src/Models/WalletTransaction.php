@@ -10,11 +10,10 @@ use Wsmallnews\Wallet\Casts\TransactionTypeCast;
 use Wsmallnews\Wallet\Exceptions\WalletException;
 use Wsmallnews\Wallet\Support\Utils;
 
+/** Immutable ledger entry; balances are only a cache of these rows. */
 class WalletTransaction extends SupportModel
 {
     protected $table = 'sn_wallet_transactions';
-
-    protected $guarded = [];
 
     protected $casts = [
         'type' => TransactionTypeCast::class,
@@ -28,7 +27,7 @@ class WalletTransaction extends SupportModel
 
     protected static function booted(): void
     {
-        // 不可变账本：禁止修改与删除，冲正走反向流水
+        // Reversals are new rows with the opposite sign; an entry is never edited or removed.
         static::updating(function () {
             throw new WalletException('Wallet transactions are immutable.');
         });
@@ -39,7 +38,7 @@ class WalletTransaction extends SupportModel
     }
 
     /**
-     * 所属钱包
+     * Wallet this entry belongs to.
      */
     public function wallet(): BelongsTo
     {
@@ -47,7 +46,7 @@ class WalletTransaction extends SupportModel
     }
 
     /**
-     * 业务主体（订单 / 支付单 / 退款单 / 充值单等）
+     * Business subject (order, recharge, refund, ...).
      */
     public function subject(): MorphTo
     {
@@ -55,7 +54,7 @@ class WalletTransaction extends SupportModel
     }
 
     /**
-     * 触发人（管理员调整时记录操作者）
+     * Who triggered the entry (the admin behind a manual adjustment).
      */
     public function causer(): MorphTo
     {
@@ -63,7 +62,7 @@ class WalletTransaction extends SupportModel
     }
 
     /**
-     * 归属租户（全局钱包的租户归因）
+     * Tenant, always the one of the wallet row.
      */
     public function team(): BelongsTo
     {

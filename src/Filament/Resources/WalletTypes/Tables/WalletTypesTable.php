@@ -2,31 +2,33 @@
 
 namespace Wsmallnews\Wallet\Filament\Resources\WalletTypes\Tables;
 
-use Filament\Actions\CreateAction;
-use Filament\Actions\DeleteAction;
-use Filament\Actions\DeleteBulkAction;
-use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Wsmallnews\Support\Filament\Actions\ActionComponents;
 use Wsmallnews\Support\Filament\Filters\FilterComponents;
+use Wsmallnews\Wallet\Filament\Resources\WalletTypes\BaseResource;
+use Wsmallnews\Wallet\Support\Utils;
 
 class WalletTypesTable
 {
     public static function configure(Table $table): Table
     {
+        // View only: a type exists once its module declares it in code, and is never deleted
+        // (wallets and ledger entries reference it).
         return $table
             ->columns([
                 static::idColumn(),
+                static::moduleColumn(),
                 static::codeColumn(),
                 static::nameColumn(),
                 static::currencyCodeColumn(),
                 static::decimalsColumn(),
                 static::anchorRateColumn(),
-                static::enabledColumn(),
+                static::usableColumn(),
                 static::createdAtColumn(),
                 static::updatedAtColumn(),
             ])
@@ -34,23 +36,15 @@ class WalletTypesTable
             ->searchPlaceholder(__('sn-wallet::wallet.wallet_types.wallet_type_table.search_placeholder'))
             ->filtersFormWidth(Width::Medium)
             ->filters([
+                static::moduleFilter(),
                 ...FilterComponents::createUpdateRangeFilter(),
             ])
             ->recordActions([
                 ...ActionComponents::recordActions([
                     ViewAction::make(),
-                    EditAction::make(),
-                    DeleteAction::make(),
                 ]),
             ])
-            ->toolbarActions([
-                ...ActionComponents::toolbarActions([
-                    DeleteBulkAction::make(),
-                ]),
-            ])
-            ->emptyStateActions([
-                CreateAction::make(),
-            ])
+            ->toolbarActions([])
             ->striped();
     }
 
@@ -64,6 +58,15 @@ class WalletTypesTable
             ->sortable()
             ->alignCenter()
             ->toggleable();
+    }
+
+    protected static function moduleColumn(): TextColumn
+    {
+        return TextColumn::make('module')
+            ->label(__('sn-wallet::wallet.wallet_types.wallet_type_table.module'))
+            ->searchable()
+            ->badge()
+            ->copyable();
     }
 
     protected static function codeColumn(): TextColumn
@@ -98,19 +101,21 @@ class WalletTypesTable
             ->toggleable();
     }
 
+    /** The rate row of the panel's scope: the tenant's own in a tenant panel, the platform's otherwise. */
     protected static function anchorRateColumn(): TextColumn
     {
         return TextColumn::make('anchor_rate')
             ->label(__('sn-wallet::wallet.wallet_types.wallet_type_table.anchor_rate'))
-            ->state(fn ($record) => $record->resolveRate()?->formatAnchor() ?? '—')
+            ->state(fn ($record) => BaseResource::scopeRate($record)?->formatAnchor() ?? '—')
             ->alignCenter()
             ->toggleable();
     }
 
-    protected static function enabledColumn(): IconColumn
+    protected static function usableColumn(): IconColumn
     {
-        return IconColumn::make('enabled')
-            ->label(__('sn-wallet::wallet.wallet_types.wallet_type_table.enabled'))
+        return IconColumn::make('usable')
+            ->label(__('sn-wallet::wallet.wallet_types.wallet_type_table.usable'))
+            ->state(fn ($record) => $record->isUsable(current_tenant()?->getKey()))
             ->boolean()
             ->alignCenter();
     }
@@ -130,5 +135,14 @@ class WalletTypesTable
             ->sortable()
             ->toggleable()
             ->toggledHiddenByDefault();
+    }
+
+    // ========================= Filters =========================
+
+    protected static function moduleFilter(): SelectFilter
+    {
+        return SelectFilter::make('module')
+            ->label(__('sn-wallet::wallet.wallet_types.wallet_type_table.module'))
+            ->options(fn () => Utils::getWalletTypeModel()::query()->distinct()->orderBy('module')->pluck('module', 'module')->all());
     }
 }

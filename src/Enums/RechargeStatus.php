@@ -8,6 +8,7 @@ use Filament\Support\Contracts\HasLabel;
 use Filament\Support\Icons\Heroicon;
 use Wsmallnews\Support\Enums\Traits\EnumHelper;
 
+/** Unreviewed recharge code; see the Recharge model. */
 enum RechargeStatus: string implements HasColor, HasIcon, HasLabel
 {
     use EnumHelper;
@@ -17,6 +18,8 @@ enum RechargeStatus: string implements HasColor, HasIcon, HasLabel
     case Paid = 'paid';
 
     case Closed = 'closed';
+
+    case Refunded = 'refunded';
 
     public function getLabel(): ?string
     {
@@ -29,6 +32,7 @@ enum RechargeStatus: string implements HasColor, HasIcon, HasLabel
             self::Unpaid => 'warning',
             self::Paid => 'success',
             self::Closed => 'gray',
+            self::Refunded => 'danger',
         };
     }
 
@@ -38,6 +42,7 @@ enum RechargeStatus: string implements HasColor, HasIcon, HasLabel
             self::Unpaid => Heroicon::OutlinedClock,
             self::Paid => Heroicon::OutlinedCheckCircle,
             self::Closed => Heroicon::OutlinedNoSymbol,
+            self::Refunded => Heroicon::OutlinedArrowUturnLeft,
         };
     }
 }

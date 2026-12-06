@@ -24,20 +24,18 @@ return [
         'unpaid' => 'Unpaid',
         'paid' => 'Paid',
         'closed' => 'Closed',
+        'refunded' => 'Refunded',
     ],
 
     'errors' => [
         'insufficient_available' => 'Insufficient :type balance',
         'insufficient_frozen' => 'Insufficient :type frozen balance',
+        'type_disabled' => ':type is currently unavailable',
     ],
 
     'transactions' => [
         'consume_description' => 'Payment deduction :pay_sn',
         'refund_description' => 'Refund credit :refund_sn',
-    ],
-
-    'recharges' => [
-        'credit_description' => 'Wallet recharge',
     ],
 
     'wallets' => [
@@ -66,6 +64,7 @@ return [
             'balance_after' => 'Balance After',
             'frozen_after' => 'Frozen After',
             'description' => 'Description',
+            'scope' => 'Site',
             'created_at' => 'Created At',
         ],
         'actions' => [
@@ -90,42 +89,46 @@ return [
             'navigation_label' => 'Wallet Types',
         ],
         'wallet_type_table' => [
+            'module' => 'Module',
             'code' => 'Code',
             'name' => 'Name',
             'currency_code' => 'Currency Code',
             'decimals' => 'Decimals',
             'anchor_rate' => 'Anchor Rate',
-            'enabled' => 'Enabled',
+            'anchor_currency' => 'Anchor Currency',
+            'rate_state' => 'Rate Source',
+            'global_enabled' => 'Global Switch',
+            'scope_enabled' => 'Enabled',
+            'usable' => 'Usable',
             'created_at' => 'Created At',
             'updated_at' => 'Updated At',
             'search_placeholder' => 'Search wallet types...',
         ],
-        'rates_relation' => [
-            'title' => 'Anchor Rates',
-            'team_id' => 'Team (empty = global default)',
-            'anchor_rate' => 'Anchor Rate',
-            'anchor_currency' => 'Anchor Currency',
-            'enabled' => 'Enabled',
-        ],
-    ],
-
-    'market_rates' => [
-        'market_rate_resource' => [
-            'model_label' => 'Market Rate',
-            'plural_model_label' => 'Market Rates',
-            'navigation_label' => 'Market Rates',
-        ],
-        'market_rate_table' => [
-            'source_currency' => 'Source Currency',
-            'target_currency' => 'Target Currency',
-            'rate' => 'Rate',
-            'created_at' => 'Created At',
-            'updated_at' => 'Updated At',
-            'search_placeholder' => 'Search market rates...',
+        'rate_actions' => [
+            'scope_section' => 'Anchor Rate',
+            'scope_description' => 'This manages the single rate row of the current scope: the tenant\'s own in a tenant panel, the platform\'s otherwise. A rate row is edited, never deleted.',
+            'edit' => 'Edit Anchor Rate',
+            'edit_rate_helper' => '1 anchor major unit = ? wallet major units, e.g. 100 points / 1 CNY is entered as 100',
+            'edit_currency_helper' => 'ISO 4217',
+            'restore' => 'Restore Module Default',
+            'restore_modal' => 'The anchor rate goes back to the value the module registered with; the switch state stays as it is. Later changes to the module default never reach this row automatically.',
+            'enable' => 'Enable',
+            'disable' => 'Disable',
+            'disable_modal' => 'Disabling only blocks new spending, earning and recharges; refunds and unfreezing still go through.',
+            'saved' => 'Anchor rate updated.',
+            'restored' => 'Anchor rate restored to the module default.',
+            'enabled' => 'Wallet type enabled.',
+            'disabled' => 'Wallet type disabled.',
+            'is_declared' => 'Same as module default',
+            'is_customized' => 'Customized',
+            'not_declared' => 'Module declared no rate',
         ],
     ],
 
     'recharges' => [
+        'credit_description' => 'Wallet recharge',
+        'refund_description' => 'Recharge refund :refund_sn',
+        'payable_title' => 'Wallet recharge',
         'recharge_resource' => [
             'model_label' => 'Recharge',
             'plural_model_label' => 'Recharges',
@@ -137,6 +140,7 @@ return [
             'wallet_amount' => 'Wallet Amount',
             'pay_fee' => 'Pay Fee',
             'status' => 'Status',
+            'scope' => 'Site',
             'paid_at' => 'Paid At',
             'created_at' => 'Created At',
             'updated_at' => 'Updated At',

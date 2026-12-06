@@ -2,31 +2,38 @@
 
 namespace Wsmallnews\Wallet\Models;
 
-use Illuminate\Database\Eloquent\Model;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
-use Illuminate\Support\Facades\DB;
-use Wsmallnews\Pay\Contracts\PayableInterface;
-use Wsmallnews\Pay\Support\Utils as PayUtils;
+use Money\Money;
+use Wsmallnews\Pay\Contracts\Payable;
+use Wsmallnews\Pay\Data\PaymentApplied;
+use Wsmallnews\Pay\Data\RefundApplied;
+use Wsmallnews\Pay\Enums\PayableStatus;
+use Wsmallnews\Pay\Enums\RefundStatus;
+use Wsmallnews\Pay\Models\Concerns\HasPayments;
+use Wsmallnews\Pay\Models\PayRecord;
+use Wsmallnews\Pay\Models\Refund;
 use Wsmallnews\Support\Casts\MoneyCast;
 use Wsmallnews\Support\Models\SupportModel;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 use Wsmallnews\Wallet\Enums\RechargeStatus;
 use Wsmallnews\Wallet\Enums\TransactionType;
-use Wsmallnews\Wallet\Support\Utils;
+use Wsmallnews\Wallet\WalletManager;
 
 /**
- * 充值单（在线充值闭环：用户下单 → pay 渠道支付 → checkAndPaid 钱包入账）。
+ * Online recharge order: created inside a site, paid through the pay package, credited once paid.
  *
- * 实现 pay 包 PayableInterface，支付成功回调与余额通道共用同一入账路径；
- * 入账以 uuid（recharge:{id}）幂等，回调重放安全。
+ * Unreviewed recharge code: re-review the whole flow when recharge is built (this model, RechargeStatus,
+ * the Recharges resource, WalletManager::createRecharge(), ConversionService::convertToCurrency(), the `recharge` config).
+ *
+ * The scope pair is frozen at creation and is what the resulting pay record belongs to.
  */
-class Recharge extends SupportModel implements PayableInterface
+class Recharge extends SupportModel implements Payable
 {
-    protected $table = 'sn_wallet_recharges';
+    use HasPayments;
 
-    protected $guarded = [];
+    protected $table = 'sn_wallet_recharges';
 
     protected $casts = [
         'wallet_amount' => 'integer',
@@ -36,78 +43,39 @@ class Recharge extends SupportModel implements PayableInterface
         'paid_at' => 'datetime',
     ];
 
-    /**
-     * 充值受益人（钱包所有者）
-     */
-    public function owner(): MorphTo
+    // getScopeable() comes from SupportModel's SiteScope: it reads the frozen scope columns.
+
+    public function getPayableNo(): string
     {
-        return $this->morphTo();
+        return "recharge-{$this->getKey()}";
+    }
+
+    public function getPayableTitle(): string
+    {
+        return (string) __('sn-wallet::wallet.recharges.payable_title');
+    }
+
+    public function getPayableAmount(): Money
+    {
+        return $this->pay_fee;
+    }
+
+    public function getPayableExpiredAt(): ?CarbonImmutable
+    {
+        return null;
+    }
+
+    public function getPayableStatus(): PayableStatus
+    {
+        return match ($this->status) {
+            RechargeStatus::Unpaid => PayableStatus::Pending,
+            RechargeStatus::Closed => PayableStatus::Closed,
+            default => PayableStatus::Paid,
+        };
     }
 
     /**
-     * 租户
-     */
-    public function team(): BelongsTo
-    {
-        return $this->belongsTo(SupportUtils::getTenantModel());
-    }
-
-    /**
-     * 支付记录（多态）：模型经 sn-pay.models 配置解析
-     */
-    public function payRecords(): MorphMany
-    {
-        return $this->morphMany(PayUtils::getPayRecordModel(), 'payable');
-    }
-
-    /**
-     * 退款单（多态）
-     */
-    public function payRefunds(): MorphMany
-    {
-        return $this->morphMany(PayUtils::getRefundModel(), 'refundable');
-    }
-
-    // ============================== PayableInterface ==============================
-
-    public function getScopeType(): string
-    {
-        return Utils::getScopeable()['scope_type'];
-    }
-
-    public function getScopeId(): int
-    {
-        return Utils::getScopeable()['scope_id'];
-    }
-
-    /**
-     * @return array{scope_type: string, scope_id: int}
-     */
-    public function getScopeInfo(): array
-    {
-        return Utils::getScopeable();
-    }
-
-    public function morphType(): string
-    {
-        return $this->getMorphClass();
-    }
-
-    public function morphId(): int
-    {
-        return (int) $this->getKey();
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function morphOptions(): array
-    {
-        return ['wallet_type' => $this->wallet_type, 'wallet_amount' => (int) $this->wallet_amount];
-    }
-
-    /**
-     * 支付币种（创建时快照）
+     * Pay currency (frozen at creation).
      */
     public function getPayCurrency(): string
     {
@@ -119,53 +87,99 @@ class Recharge extends SupportModel implements PayableInterface
         return $this->status === RechargeStatus::Paid;
     }
 
-    /**
-     * 剩余应付金额（整数分）
-     */
-    public function getRemainPayFee(): int
+    /** Credit the wallet once fully paid (idempotent); runs inside pay's settlement transaction with this row locked. */
+    public function acceptPayment(PayRecord $record, PaymentApplied $payment): void
     {
-        return max(0, sn_money()->minor($this->pay_fee) - $this->getPaidFee());
+        if (! $payment->fulfilled || $this->isPaid()) {
+            return;
+        }
+
+        // Settles a recharge that was already authorised and paid, so it goes through even
+        // when the type has been switched off since. The tenant and site come from this row:
+        // a payment callback has no request context.
+        $this->wallets()->credit($this->owner()->first(), $this->wallet_type, (int) $this->wallet_amount, [
+            'uuid' => "recharge:{$this->id}",
+            'transaction_type' => TransactionType::Recharge,
+            'subject' => $this,
+            'description' => __('sn-wallet::wallet.recharges.credit_description'),
+            'reverse' => true,
+            'scopeable' => $this->getScopeable(),
+        ]);
+
+        $this->status = RechargeStatus::Paid;
+        $this->paid_at = now();
+        $this->save();
+    }
+
+    /** A refund took the paid money back, so the units it bought are taken back in proportion. */
+    public function acceptRefund(Refund $refund, RefundApplied $refundState): void
+    {
+        if ($refundState->stranded) {
+            return;
+        }
+
+        $units = $this->revocableUnits($refundState);
+
+        if ($units > 0) {
+            $this->wallets()->debit($this->owner()->first(), $this->wallet_type, $units, [
+                'uuid' => "recharge-refund:{$refund->id}",
+                'transaction_type' => TransactionType::Refund,
+                'subject' => $this,
+                'description' => __('sn-wallet::wallet.recharges.refund_description'),
+                'reverse' => true,
+                'scopeable' => $this->getScopeable(),
+            ]);
+        }
+
+        // Kept with the refund, so a later refund knows how much is already taken back.
+        $refund->channel_data = array_merge($refund->channel_data ?? [], ['recharge' => ['units' => $units]]);
+        $refund->save();
+
+        if ($refundState->isFullyRefunded()) {
+            $this->status = RechargeStatus::Refunded;
+            $this->save();
+        }
     }
 
     /**
-     * 已支付金额（整数分）
+     * Units this refund takes back: the share of the credit the money returned so far has paid
+     * for, judged on the running total so rounding leaves nothing behind.
      */
-    public function getPaidFee(bool $is_lock = false): int
+    protected function revocableUnits(RefundApplied $refundState): int
     {
-        $query = $this->payRecords()->paid();
+        $total = sn_money()->minor($this->pay_fee);
 
-        $is_lock && $query->lockForUpdate();
+        if ($total <= 0) {
+            return 0;
+        }
 
-        return (int) $query->sum('real_fee');
+        $revoked = $this->payRefunds()->getQuery()
+            ->whereIn('status', [RefundStatus::Succeeded])
+            ->get()
+            ->sum(fn (Refund $refund) => (int) ($refund->channel_data['recharge']['units'] ?? 0));
+
+        return max(0, intdiv((int) $this->wallet_amount * sn_money()->minor($refundState->refunded), $total) - $revoked);
+    }
+
+    /** The tenant and site come from this row: a payment callback has no request context. */
+    protected function wallets(): WalletManager
+    {
+        return app(WalletManager::class)->forTenant($this->team_id === null ? null : (int) $this->team_id);
     }
 
     /**
-     * 全额到账时钱包入账并流转状态（幂等：已支付直接返回）
+     * Recharge beneficiary (the wallet owner).
      */
-    public function checkAndPaid(): Model
+    public function owner(): MorphTo
     {
-        return DB::transaction(function () {
-            $recharge = static::query()->lockForUpdate()->findOrFail($this->getKey());
+        return $this->morphTo();
+    }
 
-            if ($recharge->isPaid()) {
-                return $recharge;
-            }
-
-            if ($recharge->getPaidFee(true) >= sn_money()->minor($recharge->pay_fee)) {
-                app('sn-wallet')->credit($recharge->owner, $recharge->wallet_type, (int) $recharge->wallet_amount, [
-                    'uuid' => "recharge:{$recharge->id}",
-                    'transaction_type' => TransactionType::Recharge,
-                    'subject' => $recharge,
-                    'team_id' => $recharge->team_id,
-                    'description' => __('sn-wallet::wallet.recharges.credit_description'),
-                ]);
-
-                $recharge->status = RechargeStatus::Paid;
-                $recharge->paid_at = now();
-                $recharge->save();
-            }
-
-            return $recharge;
-        });
+    /**
+     * Tenant.
+     */
+    public function team(): BelongsTo
+    {
+        return $this->belongsTo(SupportUtils::getTenantModel());
     }
 }

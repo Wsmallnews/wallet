@@ -9,10 +9,15 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('sn_wallet_transactions', function (Blueprint $table) {
+            $table->comment('变动记录');
+            $table->engine = 'InnoDB';
             $table->id();
             $table->string('uuid', 64)->unique()->comment('幂等键');
             $table->unsignedBigInteger('wallet_id')->comment('钱包ID');
-            $table->unsignedBigInteger('team_id')->nullable()->comment('归属团队ID(全局钱包的租户归因)');
+            $table->unsignedBigInteger('team_id')->nullable()->comment('团队ID(与所属钱包行一致)');
+            $table->string('scope_type', 60)->nullable()->comment('范围类型');
+            $table->unsignedBigInteger('scope_id')->default(0)->comment('范围');
+            
             $table->string('type', 20)->comment('变动类型(recharge/consume/refund/adjust/freeze/unfreeze/freeze_consume/frozen_credit/transfer_in/transfer_out)');
             $table->bigInteger('amount')->default(0)->comment('业务变动量(钱包最小单位,带符号)');
             $table->bigInteger('balance_change')->default(0)->comment('可用余额变动(带符号)');
@@ -29,6 +34,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index('wallet_id');
+            $table->index(['scope_type', 'scope_id']);
             $table->index(['subject_type', 'subject_id']);
             $table->index(['causer_type', 'causer_id']);
             $table->index('transfer_sn');

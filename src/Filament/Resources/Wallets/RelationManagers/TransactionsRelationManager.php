@@ -61,6 +61,10 @@ class TransactionsRelationManager extends RelationManager
                     ->label('Causer')
                     ->formatStateUsing(fn ($record) => $record->causer?->getSnName() ?? ($record->causer_type ? "{$record->causer_type}#{$record->causer_id}" : '—'))
                     ->toggleable(),
+                TextColumn::make('scope_type')
+                    ->label(__('sn-wallet::wallet.wallets.transactions_relation.scope'))
+                    ->formatStateUsing(fn ($record) => $record->scope_type ? "{$record->scope_type}#{$record->scope_id}" : '—')
+                    ->toggleable(),
                 TextColumn::make('description')
                     ->label(__('sn-wallet::wallet.wallets.transactions_relation.description'))
                     ->limit(30)

@@ -5,17 +5,17 @@ namespace Wsmallnews\Wallet\Models\Concerns;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Wsmallnews\Wallet\Models\Wallet;
 use Wsmallnews\Wallet\Support\Utils;
+use Wsmallnews\Wallet\WalletManager;
 
 /**
- * 钱包所有者侧 trait（User / Member 等任意模型 use）。
+ * Owner-side wallet access (use on Member, User, StoreMember, ...).
  *
- * User 钱包全局共享（team_id NULL），Member 钱包挂租户（team_id 取模型属性）；
- * 写操作统一走 WalletManager（app('sn-wallet') / Wallet facade），不走模型后门。
+ * Writes always go through WalletManager; the tenant of a wallet comes from the execution context.
  */
 trait HasWallets
 {
     /**
-     * 所有类型钱包
+     * Wallets of every type.
      */
     public function wallets(): MorphMany
     {
@@ -23,26 +23,26 @@ trait HasWallets
     }
 
     /**
-     * 某类型钱包（只读，不建行）
+     * Wallet of one type (read-only, never creates the row).
      */
-    public function walletOfType(string $typeCode): ?Wallet
+    public function walletOfType(string $ref): ?Wallet
     {
-        return app('sn-wallet')->wallet($this, $typeCode);
+        return app(WalletManager::class)->wallet($this, $ref);
     }
 
     /**
-     * 某类型可用余额（无记录 = 0）
+     * Available balance of one type (a missing wallet reads as 0).
      */
-    public function walletBalance(string $typeCode): int
+    public function walletBalance(string $ref): int
     {
-        return app('sn-wallet')->balance($this, $typeCode);
+        return app(WalletManager::class)->balance($this, $ref);
     }
 
     /**
-     * 某类型冻结金额（无记录 = 0）
+     * Frozen amount of one type (a missing wallet reads as 0).
      */
-    public function walletFrozen(string $typeCode): int
+    public function walletFrozen(string $ref): int
     {
-        return app('sn-wallet')->frozen($this, $typeCode);
+        return app(WalletManager::class)->frozen($this, $ref);
     }
 }

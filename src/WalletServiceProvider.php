@@ -9,14 +9,12 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Filesystem\Filesystem;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
-use Wsmallnews\Pay\Contracts\WalletOperator;
+use Wsmallnews\Pay\Contracts\BalanceProvider;
 use Wsmallnews\Support\Features\Modules\Module;
 use Wsmallnews\Support\Features\Modules\ModuleRegistry;
 use Wsmallnews\Wallet\Commands\WalletInstallCommand;
 use Wsmallnews\Wallet\Commands\WalletReconcileCommand;
-use Wsmallnews\Wallet\Contracts\RateResolverInterface;
-use Wsmallnews\Wallet\Services\PayWalletOperator;
-use Wsmallnews\Wallet\Services\RateResolvers\DbRateResolver;
+use Wsmallnews\Wallet\Services\WalletBalanceProvider;
 use Wsmallnews\Wallet\Support\Utils;
 
 class WalletServiceProvider extends PackageServiceProvider
@@ -45,17 +43,13 @@ class WalletServiceProvider extends PackageServiceProvider
         ModuleRegistry::register(new Module(
             id: static::$name,
             namespace: 'Wsmallnews\Wallet',
-            plugin: WalletPlugin::class,
+            plugin: null,
         ));
 
-        // 钱包管理器（容器单例，app('sn-wallet') / Wallet facade）
-        $this->app->singleton('sn-wallet', fn ($app) => $app->make(WalletManager::class));
+        $this->app->singleton(WalletManager::class);
 
-        // 市场汇率源（可替换：外部 API 接入方换绑定即可）
-        $this->app->bind(RateResolverInterface::class, DbRateResolver::class);
-
-        // 实现 pay 包的余额通道契约：绑定后 sn-pay.channels.money 即可启用
-        $this->app->bind(WalletOperator::class, PayWalletOperator::class);
+        // 实现 pay 包的余额渠道契约：绑定后 pay 的 wallet 渠道才能用
+        $this->app->bind(BalanceProvider::class, WalletBalanceProvider::class);
     }
 
     public function packageBooted(): void
@@ -150,7 +144,6 @@ class WalletServiceProvider extends PackageServiceProvider
             'create_sn_wallet_rates_table',
             'create_sn_wallets_table',
             'create_sn_wallet_transactions_table',
-            'create_sn_wallet_market_rates_table',
             'create_sn_wallet_recharges_table',
         ];
     }

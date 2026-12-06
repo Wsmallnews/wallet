@@ -24,20 +24,18 @@ return [
         'unpaid' => '待支付',
         'paid' => '已支付',
         'closed' => '已关闭',
+        'refunded' => '已退款',
     ],
 
     'errors' => [
         'insufficient_available' => ':type可用余额不足',
         'insufficient_frozen' => ':type冻结金额不足',
+        'type_disabled' => ':type当前不可用',
     ],
 
     'transactions' => [
         'consume_description' => '支付扣款 :pay_sn',
         'refund_description' => '退款回款 :refund_sn',
-    ],
-
-    'recharges' => [
-        'credit_description' => '钱包充值入账',
     ],
 
     'wallets' => [
@@ -66,6 +64,7 @@ return [
             'balance_after' => '变动后余额',
             'frozen_after' => '变动后冻结',
             'description' => '描述',
+            'scope' => '站点',
             'created_at' => '时间',
         ],
         'actions' => [
@@ -90,42 +89,46 @@ return [
             'navigation_label' => '钱包类型',
         ],
         'wallet_type_table' => [
+            'module' => '所属模块',
             'code' => '类型标识',
             'name' => '名称',
             'currency_code' => '币种代码',
             'decimals' => '小数位',
             'anchor_rate' => '锚定率',
-            'enabled' => '启用',
+            'anchor_currency' => '锚定币种',
+            'rate_state' => '锚定率来源',
+            'global_enabled' => '全局开关',
+            'scope_enabled' => '是否启用',
+            'usable' => '可用',
             'created_at' => '创建时间',
             'updated_at' => '更新时间',
             'search_placeholder' => '搜索钱包类型...',
         ],
-        'rates_relation' => [
-            'title' => '锚定率',
-            'team_id' => '团队（空=全局默认）',
-            'anchor_rate' => '锚定率',
-            'anchor_currency' => '锚定币种',
-            'enabled' => '启用',
-        ],
-    ],
-
-    'market_rates' => [
-        'market_rate_resource' => [
-            'model_label' => '市场汇率',
-            'plural_model_label' => '市场汇率',
-            'navigation_label' => '市场汇率',
-        ],
-        'market_rate_table' => [
-            'source_currency' => '源币种',
-            'target_currency' => '目标币种',
-            'rate' => '汇率',
-            'created_at' => '创建时间',
-            'updated_at' => '更新时间',
-            'search_placeholder' => '搜索市场汇率...',
+        'rate_actions' => [
+            'scope_section' => '锚定率',
+            'scope_description' => '这里管理的是当前范围唯一的一行锚定率：租户面板里是本租户的，非租户面板里是平台的。率行只能修改，不能删除。',
+            'edit' => '编辑锚定率',
+            'edit_rate_helper' => '1 锚定币种主单位 = ? 钱包主单位，如 100 积分 / 1 CNY 记 100',
+            'edit_currency_helper' => 'ISO 4217',
+            'restore' => '恢复模块默认值',
+            'restore_modal' => '锚定率将恢复为模块注册时的值，启用状态保持不变。之后模块再修改默认值，这里不会自动跟着变。',
+            'enable' => '启用',
+            'disable' => '停用',
+            'disable_modal' => '停用后只拦新的消费、发放和充值，退款回退、解冻不受影响。',
+            'saved' => '锚定率已更新。',
+            'restored' => '锚定率已恢复为模块默认值。',
+            'enabled' => '钱包类型已启用。',
+            'disabled' => '钱包类型已停用。',
+            'is_declared' => '与模块默认值一致',
+            'is_customized' => '已自定义',
+            'not_declared' => '模块未声明锚定率',
         ],
     ],
 
     'recharges' => [
+        'credit_description' => '钱包充值入账',
+        'refund_description' => '充值退款扣回 :refund_sn',
+        'payable_title' => '钱包充值',
         'recharge_resource' => [
             'model_label' => '充值单',
             'plural_model_label' => '充值单',
@@ -137,6 +140,7 @@ return [
             'wallet_amount' => '到账金额',
             'pay_fee' => '应付金额',
             'status' => '状态',
+            'scope' => '站点',
             'paid_at' => '支付时间',
             'created_at' => '创建时间',
             'updated_at' => '更新时间',

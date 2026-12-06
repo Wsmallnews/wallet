@@ -4,19 +4,15 @@ namespace Wsmallnews\Wallet\Filament\Resources\Wallets\Actions;
 
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
-use Filament\Forms\Components\Textarea;
-use Filament\Forms\Components\TextInput;
+use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Support\Icons\Heroicon;
 use Wsmallnews\Wallet\Enums\TransactionType;
+use Wsmallnews\Wallet\Exceptions\WalletException;
 use Wsmallnews\Wallet\Models\Wallet;
 use Wsmallnews\Wallet\WalletManager;
 
-/**
- * 钱包调整操作（管理员充值/扣除/冻结/解冻）。
- *
- * 统一走 WalletManager（余额与流水同事务 + causer 归因），不走模型后门直改余额。
- */
+/** Manual adjustment of one wallet (credit / debit / freeze / unfreeze), always through the ledger. */
 class AdjustActions
 {
     /**
@@ -58,21 +54,26 @@ class AdjustActions
             ->label(__('sn-wallet::wallet.wallets.actions.' . $method))
             ->icon($icon)
             ->color($color)
-            ->form(fn (Wallet $record): array => [
-                TextInput::make('amount')
-                    ->label(__('sn-wallet::wallet.wallets.actions.amount'))
-                    ->helperText($record->walletType?->format(0))
-                    ->numeric()
-                    ->step(((int) ($record->walletType?->decimals ?? 2)) > 0 ? 1 / (10 ** (int) $record->walletType->decimals) : 1)
-                    ->minValue(0)
-                    ->required()
-                    ->rules(['regex:/^\d{1,12}(\.\d{1,' . ((int) ($record->walletType?->decimals ?? 2)) . '})?$/']),
-                Textarea::make('description')
-                    ->label(__('sn-wallet::wallet.wallets.actions.description'))
-                    ->placeholder(__('sn-wallet::wallet.wallets.actions.description_placeholder'))
-                    ->required()
-                    ->maxLength(200),
-            ])
+            ->schema(function (Wallet $record): array {
+                $decimals = max((int) ($record->walletType?->decimals ?? 0), 0);
+
+                return [
+                    // Whole units only when the type has no decimals: `\d{1,0}` is not a valid pattern.
+                    Forms\Components\TextInput::make('amount')
+                        ->label(__('sn-wallet::wallet.wallets.actions.amount'))
+                        ->helperText($record->walletType?->format(0))
+                        ->numeric()
+                        ->step($decimals > 0 ? 1 / (10 ** $decimals) : 1)
+                        ->minValue(0)
+                        ->required()
+                        ->rules(['regex:/^\d{1,12}' . ($decimals > 0 ? '(\.\d{1,' . $decimals . '})?' : '') . '$/']),
+                    Forms\Components\Textarea::make('description')
+                        ->label(__('sn-wallet::wallet.wallets.actions.description'))
+                        ->placeholder(__('sn-wallet::wallet.wallets.actions.description_placeholder'))
+                        ->required()
+                        ->maxLength(200),
+                ];
+            })
             ->action(function (array $data, Action $action) use ($method): void {
                 /** @var Wallet $record */
                 $record = $action->getRecord();
@@ -84,33 +85,31 @@ class AdjustActions
                     'transaction_type' => TransactionType::Adjust,
                     'causer' => Filament::auth()->user(),
                     'description' => (string) $data['description'],
-                    'team_id' => $record->team_id,
                 ];
 
+                // The wallet row already names its tenant; the panel's tenant is not re-derived here.
                 /** @var WalletManager $wallets */
-                $wallets = app('sn-wallet');
+                $wallets = app(WalletManager::class)->forTenant($record->team_id);
+                $ref = (string) $record->walletType?->ref;
 
-                match ($method) {
-                    'credit' => $wallets->credit($record->owner, $record->walletType->code, $minor, $options),
-                    'debit' => $wallets->debit($record->owner, $record->walletType->code, $minor, $options),
-                    'freeze' => $wallets->freeze($record->owner, $record->walletType->code, $minor, $options),
-                    'unfreeze' => $wallets->unfreeze($record->owner, $record->walletType->code, $minor, $options),
-                };
+                try {
+                    match ($method) {
+                        'credit' => $wallets->credit($record->owner, $ref, $minor, $options),
+                        'debit' => $wallets->debit($record->owner, $ref, $minor, $options),
+                        'freeze' => $wallets->freeze($record->owner, $ref, $minor, $options),
+                        'unfreeze' => $wallets->unfreeze($record->owner, $ref, $minor, $options),
+                    };
+                } catch (WalletException $exception) {
+                    // The message is translated at its throw point: hand it to the admin as is.
+                    Notification::make()->danger()->title($exception->getMessage())->send();
+
+                    return;
+                }
 
                 Notification::make()
                     ->success()
                     ->title(__('sn-wallet::wallet.wallets.actions.' . $method . '_success'))
                     ->send();
             });
-    }
-
-    /**
-     * 供 List 页行操作复用
-     *
-     * @return array<Action>
-     */
-    public static function recordActions(): array
-    {
-        return static::actions();
     }
 }

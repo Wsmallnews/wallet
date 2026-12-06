@@ -3,14 +3,14 @@
 namespace Wsmallnews\Wallet\Filament\Resources\Wallets;
 
 use BackedEnum;
-use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
-use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
 use Wsmallnews\Wallet\Filament\Resources\Wallets\RelationManagers\TransactionsRelationManager;
+use Wsmallnews\Wallet\Filament\Resources\Wallets\Schemas\WalletInfolist;
 use Wsmallnews\Wallet\Filament\Resources\Wallets\Tables\WalletsTable;
 use Wsmallnews\Wallet\Support\Utils;
 
@@ -58,25 +58,7 @@ abstract class BaseResource extends Resource
 
     public static function infolist(Schema $schema): Schema
     {
-        return $schema->components([
-            Section::make()->schema([
-                TextEntry::make('id')->label('ID'),
-                TextEntry::make('owner_type')
-                    ->label(__('sn-wallet::wallet.wallets.wallet_table.owner'))
-                    ->formatStateUsing(fn ($record) => $record->owner?->getSnName() ?? "{$record->owner_type}#{$record->owner_id}"),
-                TextEntry::make('walletType.name')
-                    ->label(__('sn-wallet::wallet.wallets.wallet_table.wallet_type'))
-                    ->formatStateUsing(fn ($record) => "{$record->walletType?->name}（{$record->walletType?->code}）"),
-                TextEntry::make('balance')
-                    ->label(__('sn-wallet::wallet.wallets.wallet_table.balance'))
-                    ->formatStateUsing(fn ($record) => $record->formatBalance()),
-                TextEntry::make('frozen')
-                    ->label(__('sn-wallet::wallet.wallets.wallet_table.frozen'))
-                    ->formatStateUsing(fn ($record) => $record->formatFrozen()),
-                TextEntry::make('created_at')
-                    ->label(__('sn-wallet::wallet.wallets.wallet_table.created_at')),
-            ])->columns(3),
-        ]);
+        return WalletInfolist::configure($schema);
     }
 
     /**
@@ -87,5 +69,10 @@ abstract class BaseResource extends Resource
         return [
             TransactionsRelationManager::class,
         ];
+    }
+
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->scopeTenant();
     }
 }

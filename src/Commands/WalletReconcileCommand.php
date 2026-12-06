@@ -21,7 +21,7 @@ class WalletReconcileCommand extends Command
     public function handle(): int
     {
         /** @var WalletManager $wallets */
-        $wallets = app('sn-wallet');
+        $wallets = app(WalletManager::class);
 
         $report = $wallets->reconcile();
 

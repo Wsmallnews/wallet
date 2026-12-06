@@ -2,26 +2,28 @@
 
 namespace Wsmallnews\Wallet\Services;
 
-use Money\Currencies\ISOCurrencies;
-use Money\Currency;
+use Wsmallnews\Support\Features\Exchange\ExchangeRateService;
 use Wsmallnews\Wallet\Exceptions\WalletException;
 use Wsmallnews\Wallet\Models\WalletType;
 
 /**
- * 换算引擎（两跳模型，bcmath 字符串运算，不经浮点）。
+ * Conversion engine between currencies and wallet units (bcmath strings, never floats).
  *
- *   订单币种 --市场汇率--> 锚定币种 --锚定率--> 钱包币种
+ *   order currency --exchange rate--> anchor currency --anchor rate--> wallet unit
  *
- * 锚定率语义：1 锚定币种主单位 = anchor_rate 个钱包主单位（如 100 积分 / 1 CNY 记 100）。
- * 本位币变更安全：锚定币种随率行快照，市场汇率轴心切换后自动多一跳换算，存量锚定不受影响。
- * 退款不重新换算：按支付时快照等比例回退（reverseBySnapshot）。
+ * The anchor rate reads "1 anchor major unit = anchor_rate wallet major units". The anchor
+ * currency is snapshotted on each rate row, so changing the accounting base currency only adds
+ * one exchange-rate hop. Refunds never convert again: they settle against the snapshot.
  */
 class ConversionService
 {
-    public function __construct(protected RateService $rates) {}
+    public function __construct(
+        protected RateService $rates,
+        protected ExchangeRateService $exchangeRates,
+    ) {}
 
     /**
-     * 记账本位币
+     * Accounting base currency.
      */
     public function baseCurrency(): string
     {
@@ -29,9 +31,9 @@ class ConversionService
     }
 
     /**
-     * 货币金额（最小单位）→ 钱包金额（最小单位）
+     * Currency amount (minor units) -> wallet amount (minor units).
      *
-     * @param  string  $rounding  up（扣款：远离零进位，保护平台）/ down（趋近零）/ half_up（默认）
+     * @param  string  $rounding  up (deductions: away from zero, protects the platform) / down (toward zero) / half_up (default)
      * @return array{wallet_amount: int, snapshot: array<string, mixed>}
      */
     public function convert(int $minorAmount, string $fromCurrency, WalletType $type, ?int $teamId = null, string $rounding = 'half_up'): array
@@ -44,12 +46,12 @@ class ConversionService
         $fromCurrency = strtoupper($fromCurrency);
         $anchorCurrency = strtoupper((string) $rate->anchor_currency);
 
-        $marketRate = null;
+        $exchangeRate = null;
         $anchorMinor = $minorAmount;
 
         if ($fromCurrency !== $anchorCurrency) {
-            $marketRate = $this->rates->market($fromCurrency, $anchorCurrency);
-            $anchorMinor = $this->multiplyMinor($minorAmount, $fromCurrency, $marketRate, $anchorCurrency, 'half_up');
+            $exchangeRate = $this->exchangeRates->rate($fromCurrency, $anchorCurrency);
+            $anchorMinor = $this->exchangeRates->convertMinor($minorAmount, $fromCurrency, $anchorCurrency, $exchangeRate, 'half_up');
         }
 
         $walletAmount = $this->applyAnchor($anchorMinor, $anchorCurrency, (string) $rate->anchor_rate, (int) $type->decimals, $rounding);
@@ -58,7 +60,7 @@ class ConversionService
             'order_currency' => $fromCurrency,
             'order_amount' => $minorAmount,
             'anchor_currency' => $anchorCurrency,
-            'market_rate' => $marketRate,
+            'exchange_rate' => $exchangeRate,
             'anchor_rate' => (string) $rate->anchor_rate,
             'wallet_type' => $type->code,
             'wallet_decimals' => (int) $type->decimals,
@@ -70,7 +72,8 @@ class ConversionService
     }
 
     /**
-     * 钱包金额（最小单位）→ 货币金额（最小单位），充值单定价用
+     * Wallet amount (minor units) -> currency amount (minor units); prices recharge orders.
+     * Unreviewed recharge code; see the Recharge model.
      */
     public function convertToCurrency(int $walletAmount, WalletType $type, string $toCurrency, ?int $teamId = null): int
     {
@@ -82,20 +85,20 @@ class ConversionService
         $anchorCurrency = strtoupper((string) $rate->anchor_currency);
         $toCurrency = strtoupper($toCurrency);
 
-        // 钱包最小单位 → 锚定主单位（÷ 精度 ÷ 锚定率）→ 锚定最小单位
+        // Wallet minor units -> anchor major units (÷ precision ÷ anchor rate) -> anchor minor units
         $scale = bcpow('10', (string) max((int) $type->decimals, 0));
         $anchorMajor = bcdiv(bcdiv((string) $walletAmount, $scale, 20), (string) $rate->anchor_rate, 20);
-        $anchorMinor = $this->roundString(bcmul($anchorMajor, bcpow('10', (string) $this->minorUnit($anchorCurrency), 20), 20), 'half_up');
+        $anchorMinor = $this->exchangeRates->round(bcmul($anchorMajor, bcpow('10', (string) $this->exchangeRates->minorUnit($anchorCurrency), 20), 20), 'half_up');
 
         if ($anchorCurrency === $toCurrency) {
             return $anchorMinor;
         }
 
-        return $this->multiplyMinor($anchorMinor, $anchorCurrency, $this->rates->market($anchorCurrency, $toCurrency), $toCurrency, 'half_up');
+        return $this->exchangeRates->convertMinor($anchorMinor, $anchorCurrency, $toCurrency, $this->exchangeRates->rate($anchorCurrency, $toCurrency), 'half_up');
     }
 
     /**
-     * 按支付时的快照等比例回退（退款回款，绝不重新换算）
+     * Give back the proportional share of a deduction, exactly as snapshotted (never converted again).
      */
     public function reverseBySnapshot(int $refundMinor, array $snapshot): int
     {
@@ -114,67 +117,18 @@ class ConversionService
             return $walletAmount;
         }
 
-        return $this->roundString(bcmul(bcdiv((string) $refundMinor, (string) $orderAmount, 20), (string) $walletAmount, 20), 'half_up');
+        return $this->exchangeRates->round(bcmul(bcdiv((string) $refundMinor, (string) $orderAmount, 20), (string) $walletAmount, 20), 'half_up');
     }
 
     /**
-     * 跨币种最小单位换算：minor(to) = minor(from) × rate × 10^(mu(to) - mu(from))
-     */
-    protected function multiplyMinor(int $minor, string $from, string $rate, string $to, string $rounding): int
-    {
-        $value = bcmul((string) $minor, $rate, 20);
-
-        $exp = $this->minorUnit($to) - $this->minorUnit($from);
-        $value = $exp >= 0
-            ? bcmul($value, bcpow('10', (string) $exp, 20), 20)
-            : bcdiv($value, bcpow('10', (string) -$exp, 20), 20);
-
-        return $this->roundString($value, $rounding);
-    }
-
-    /**
-     * 锚定换算：walletMinor = anchorMinor / 10^mu(anchor) × anchorRate × 10^walletDecimals
+     * Anchor conversion: walletMinor = anchorMinor / 10^mu(anchor) × anchorRate × 10^walletDecimals
      */
     protected function applyAnchor(int $anchorMinor, string $anchorCurrency, string $anchorRate, int $walletDecimals, string $rounding): int
     {
-        $value = bcdiv((string) $anchorMinor, bcpow('10', (string) $this->minorUnit($anchorCurrency), 20), 20);
+        $value = bcdiv((string) $anchorMinor, bcpow('10', (string) $this->exchangeRates->minorUnit($anchorCurrency), 20), 20);
         $value = bcmul($value, $anchorRate, 20);
         $value = bcmul($value, bcpow('10', (string) max($walletDecimals, 0), 20), 20);
 
-        return $this->roundString($value, $rounding);
-    }
-
-    /**
-     * ISO 4217 最小单位位数（未知币种回落 2）
-     */
-    protected function minorUnit(string $currency): int
-    {
-        try {
-            return (new ISOCurrencies)->subunitFor(new Currency(strtoupper($currency)));
-        } catch (\Throwable) {
-            return 2;
-        }
-    }
-
-    /**
-     * 数字字符串取整
-     *
-     * @param  string  $mode  up（远离零进位）/ down（趋近零舍去）/ half_up（默认）
-     */
-    protected function roundString(string $value, string $mode): int
-    {
-        $negative = str_starts_with($value, '-');
-        $abs = ltrim($value, '-');
-        [$int, $frac] = array_pad(explode('.', $abs, 2), 2, '');
-
-        $increment = match ($mode) {
-            'up' => $frac !== '' && rtrim($frac, '0') !== '',
-            'down' => false,
-            default => ($frac === '' ? '0' : $frac[0]) >= '5',
-        };
-
-        $int = bcadd($int, $increment ? '1' : '0');
-
-        return (int) ($negative ? '-' . $int : $int);
+        return $this->exchangeRates->round($value, $rounding);
     }
 }

@@ -11,8 +11,9 @@ use Wsmallnews\Support\Filament\Actions\ActionComponents;
 use Wsmallnews\Support\Filament\Filters\FilterComponents;
 use Wsmallnews\Support\Filament\Tables\ColumnComponents;
 use Wsmallnews\Wallet\Enums\RechargeStatus;
-use Wsmallnews\Wallet\Support\Utils;
+use Wsmallnews\Wallet\WalletManager;
 
+/** Unreviewed recharge code; see the Recharge model. */
 class RechargesTable
 {
     public static function configure(Table $table): Table
@@ -25,6 +26,7 @@ class RechargesTable
                 static::walletAmountColumn(),
                 static::payFeeColumn(),
                 static::statusColumn(),
+                static::scopeColumn(),
                 static::paidAtColumn(),
                 static::createdAtColumn(),
             ])
@@ -80,7 +82,7 @@ class RechargesTable
     {
         return TextColumn::make('wallet_amount')
             ->label(__('sn-wallet::wallet.recharges.recharge_table.wallet_amount'))
-            ->formatStateUsing(fn ($record) => Utils::getWalletTypeModel()::query()->where('code', $record->wallet_type)->first()?->format((int) $record->wallet_amount) ?? $record->wallet_amount)
+            ->formatStateUsing(fn ($record) => app(WalletManager::class)->type((string) $record->wallet_type, false)?->format((int) $record->wallet_amount) ?? $record->wallet_amount)
             ->alignCenter();
     }
 
@@ -97,6 +99,15 @@ class RechargesTable
         return TextColumn::make('status')
             ->label(__('sn-wallet::wallet.recharges.recharge_table.status'))
             ->badge();
+    }
+
+    /** Site the recharge was created in (frozen on the order, drives the pay record's scope). */
+    protected static function scopeColumn(): TextColumn
+    {
+        return TextColumn::make('scope_type')
+            ->label(__('sn-wallet::wallet.recharges.recharge_table.scope'))
+            ->formatStateUsing(fn ($record) => "{$record->scope_type}#{$record->scope_id}")
+            ->toggleable();
     }
 
     protected static function paidAtColumn(): TextColumn
